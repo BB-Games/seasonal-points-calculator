@@ -4,10 +4,15 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"os"
+	"os/signal"
 	"sort"
 	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
+	"github.com/go-co-op/gocron/v2"
 	_ "github.com/go-sql-driver/mysql"
 
 	tutils "github.com/TeddiO/tUtils"
@@ -16,14 +21,19 @@ import (
 var (
 	scoring            = [10]int{12, 10, 8, 7, 6, 5, 4, 3, 2, 1}
 	playerSeasonPoints = make(map[int]int)
+	mysqlUsername      string
+	mysqlPassword      string
+	mysqlHost          string
+	mysqlSchema        string
 )
 
 const (
-	getMapIDsQuery          = "SELECT map_id FROM surf_timetrial_maps WHERE ( season_exclude_end_time IS NULL OR season_exclude_end_time < NOW() ) AND lastplayed >= ?;"
-	cleanupPointsCalcQuery  = "DELETE FROM surf_timetrial_points WHERE calc_id = ?;"
-	getSeasonCalcQuery      = "CALL SURF_GetTimeTrialSeasonCalcInfo(?, ?, ?)"
-	getTimeTrialSettings    = "CALL `bbrolepl_bbserver`.`SURF_GetTimeTrialSettings`( ? , INET_ATON(?), ? , ?);"
-	calculateSeasonMapTimes = "SELECT surf_timetrial_times.account_id, MIN( time_record ) AS time_record, gamename, steamid64 FROM surf_timetrial_times INNER JOIN users ON surf_timetrial_times.account_id = users.account_id WHERE map_id = ? AND hidden = 0 AND season_excluded = 0 AND surf_timetrial_times.season_id = ? AND time_datetime >= ? AND time_datetime < ? GROUP BY surf_timetrial_times.account_id ORDER BY time_record LIMIT 10;"
+	getMapIDsQuery            = "SELECT map_id FROM surf_timetrial_maps WHERE ( season_exclude_end_time IS NULL OR season_exclude_end_time < NOW() ) AND lastplayed >= ?;"
+	cleanupPointsCalcQuery    = "DELETE FROM surf_timetrial_points WHERE calc_id = ?;"
+	getSeasonCalcQuery        = "CALL SURF_GetTimeTrialSeasonCalcInfo(?, ?, ?);"
+	getTimeTrialSettings      = "CALL SURF_GetTimeTrialSettings( ? , INET_ATON(?), ? , ?);"
+	calculateSeasonMapTimes   = "SELECT surf_timetrial_times.account_id, MIN( time_record ) AS time_record, gamename, steamid64 FROM surf_timetrial_times INNER JOIN users ON surf_timetrial_times.account_id = users.account_id WHERE map_id = ? AND hidden = 0 AND season_excluded = 0 AND surf_timetrial_times.season_id = ? AND time_datetime >= ? AND time_datetime < ? GROUP BY surf_timetrial_times.account_id ORDER BY time_record LIMIT 10;"
+	insertCalculatedMapPoints = "INSERT INTO surf_timetrial_points (account_id, calc_id, points_num) VALUES"
 )
 
 type TimeTrialSettings struct {
@@ -54,6 +64,57 @@ type SeasonPointsCalcInfo struct {
 }
 
 func main() {
+	// If we pass in the --runnow flag as a runtime arg, we will skip the cronjob check and run the calculation now.
+
+	if tutils.GetDockerSecret("SEASONAL_CALC_MYSQL_HOST") != "" {
+		mysqlHost = tutils.GetDockerSecret("SEASONAL_CALC_MYSQL_HOST")
+	} else {
+		mysqlHost = tutils.GetEnvVar("SEACALC_DB_HOST", "localhost")
+	}
+
+	if tutils.GetDockerSecret("SEASONAL_CALC_MYSQL_USER") != "" {
+		mysqlUsername = tutils.GetDockerSecret("SEASONAL_CALC_MYSQL_USER")
+	} else {
+		mysqlUsername = tutils.GetEnvVar("SEACALC_DB_USER", "")
+	}
+
+	if tutils.GetDockerSecret("SEASONAL_CALC_MYSQL_PASS") != "" {
+		mysqlPassword = tutils.GetDockerSecret("SEASONAL_CALC_MYSQL_PASS")
+	} else {
+		mysqlPassword = tutils.GetEnvVar("SEACALC_DB_PASS", "")
+	}
+
+	if len(os.Args) > 1 && os.Args[1] == "--runnow" {
+		ExecuteSeasonalCalculation()
+	} else {
+		print("Running in cron mode")
+
+		go func() {
+			envSchedule := tutils.GetEnvVar("SEACALC_CRON", "0 0 * * *")
+			cronScheduler, _ := gocron.NewScheduler()
+
+			_, _ = cronScheduler.NewJob(gocron.CronJob(
+				envSchedule, false), gocron.NewTask(
+				ExecuteSeasonalCalculation,
+			))
+
+			cronScheduler.Start()
+		}()
+
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+
+		// Block until a signal is received
+		select {
+		case <-sig:
+			fmt.Println("Shutting down gracefully")
+		}
+
+	}
+
+}
+
+func ExecuteSeasonalCalculation() {
 	db := tutils.CreateMySQLDatabaseInstance(tutils.GetEnvVar("SEACALC_DB_HOST", "localhost"), tutils.GetEnvVar("SEACALC_DB_USER", ""), tutils.GetEnvVar("SEACALC_DB_PASS", ""), tutils.GetEnvVar("SEACALC_DB_SCHEMA", ""), "tcp", "tls=skip-verify&parseTime=true")
 
 	seasonalOpenDayEnvValue := tutils.GetEnvVar("SEACALC_SEASONAL_OPEN_DAYS", "50")
@@ -106,7 +167,6 @@ func main() {
 	endOfPlay := ttInfo.SeasonCloseDate.Add(time.Hour * 23).Add(time.Minute * 59).Add(time.Second * 59)
 	fmt.Println(endOfPlay)
 
-	// Format the date so we just have the date, not the number / tz info
 	for _, theMapID := range maps {
 		rows, err := db.Query(calculateSeasonMapTimes, theMapID, ttInfo.SeasonID, ttInfo.SeasonStartDate, endOfPlay)
 		if err != nil {
@@ -114,7 +174,6 @@ func main() {
 
 		}
 
-		// fmt.Println("map id: ", theMapID)
 		var posCount = 0
 		for rows.Next() {
 			var accountID int
@@ -131,29 +190,45 @@ func main() {
 	}
 
 	// As a debug, lets sort the map by points
+	if tutils.Tobool(tutils.GetEnvVar("SEACALC_DEBUG_SCORES", "false")) {
 
-	fmt.Println("attempting to sort...")
-	type PlayerPoints struct {
-		AccountID int
-		Points    int
+		fmt.Println("attempting to sort...")
+		type PlayerPoints struct {
+			AccountID int
+			Points    int
+		}
+
+		var sortedPlayerPoints []PlayerPoints
+
+		for accountID, points := range playerSeasonPoints {
+			sortedPlayerPoints = append(sortedPlayerPoints, PlayerPoints{AccountID: accountID, Points: points})
+		}
+
+		sort.Slice(sortedPlayerPoints, func(i, j int) bool {
+			return sortedPlayerPoints[i].Points > sortedPlayerPoints[j].Points
+		})
+
+		fmt.Println(sortedPlayerPoints)
 	}
-
-	var sortedPlayerPoints []PlayerPoints
-
-	for accountID, points := range playerSeasonPoints {
-		sortedPlayerPoints = append(sortedPlayerPoints, PlayerPoints{AccountID: accountID, Points: points})
-	}
-
-	sort.Slice(sortedPlayerPoints, func(i, j int) bool {
-		return sortedPlayerPoints[i].Points > sortedPlayerPoints[j].Points
-	})
-
-	fmt.Println(sortedPlayerPoints)
 
 	// Going to add this safety check here just in case, because if the calc exists, lets not go overriding.
 	if pointCalcInfo.CalcCompletedBool == 1 {
 		fmt.Println("Calc already completed, skipping")
 		return
+	}
+
+	if len(playerSeasonPoints) > 0 {
+		insertValues := make([]interface{}, 0, len(playerSeasonPoints)*3)
+		valuePlaceholders := []string{}
+
+		for accountID, points := range playerSeasonPoints {
+			valuePlaceholders = append(valuePlaceholders, "(?,?,?)")
+			insertValues = append(insertValues, accountID, pointCalcInfo.CalcID, points)
+		}
+
+		actualInsertQuery := insertCalculatedMapPoints + " " + strings.Join(valuePlaceholders, ",") + ";"
+		fmt.Println(actualInsertQuery)
+
 	}
 
 }
