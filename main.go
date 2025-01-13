@@ -162,7 +162,7 @@ func ExecuteSeasonalCalculation() {
 		return
 	}
 
-	fmt.Println(pointCalcInfo)
+	// fmt.Println(pointCalcInfo)
 
 	maps := []int{}
 	rows, err := db.Query(getMapIDsQuery, ttInfo.SeasonStartDate)
@@ -179,7 +179,7 @@ func ExecuteSeasonalCalculation() {
 	}
 
 	endOfPlay := ttInfo.SeasonCloseDate.Add(time.Hour * 23).Add(time.Minute * 59).Add(time.Second * 59)
-	fmt.Println(endOfPlay)
+	// fmt.Println(endOfPlay)
 
 	for _, theMapID := range maps {
 		rows, err := db.Query(calculateSeasonMapTimes, theMapID, ttInfo.SeasonID, ttInfo.SeasonStartDate, endOfPlay)
@@ -273,6 +273,7 @@ func ExecuteSeasonalCalculation() {
 				log.Printf("Error sending webhook message: %v", httpErr)
 			}
 		}
+		db.Close()
 
 		DeleteSurfSeasonalCache()
 	}
@@ -290,8 +291,6 @@ func DeleteSurfSeasonalCache() {
 	if err != nil {
 		log.Fatalf("Error creating HTTP request: %v", err)
 	}
-
-	fmt.Println(apiKey)
 
 	req.Header.Set("apiKey", apiKey)
 
