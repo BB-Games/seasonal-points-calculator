@@ -273,6 +273,7 @@ func ExecuteSeasonalCalculation() {
 				log.Printf("Error sending webhook message: %v", httpErr)
 			}
 		}
+		db.Close()
 
 		DeleteSurfSeasonalCache()
 	}
