@@ -84,6 +84,12 @@ func main() {
 		mysqlPassword = tutils.GetEnvVar("SEACALC_DB_PASS", "")
 	}
 
+	if tutils.GetDockerSecret("SEASONAL_CALC_MYSQL_SCHEMA") != "" {
+		mysqlSchema = tutils.GetDockerSecret("SEASONAL_CALC_MYSQL_SCHEMA")
+	} else {
+		mysqlSchema = tutils.GetEnvVar("SEACALC_DB_SCHEMA", "")
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "--runnow" {
 		ExecuteSeasonalCalculation()
 	} else {
@@ -115,7 +121,7 @@ func main() {
 }
 
 func ExecuteSeasonalCalculation() {
-	db := tutils.CreateMySQLDatabaseInstance(tutils.GetEnvVar("SEACALC_DB_HOST", "localhost"), tutils.GetEnvVar("SEACALC_DB_USER", ""), tutils.GetEnvVar("SEACALC_DB_PASS", ""), tutils.GetEnvVar("SEACALC_DB_SCHEMA", ""), "tcp", "tls=skip-verify&parseTime=true")
+	db := tutils.CreateMySQLDatabaseInstance(mysqlHost, mysqlUsername, mysqlPassword, mysqlSchema, "tcp", "tls=skip-verify&parseTime=true")
 
 	seasonalOpenDayEnvValue := tutils.GetEnvVar("SEACALC_SEASONAL_OPEN_DAYS", "50")
 	seasonalClosedEnvValue := tutils.GetEnvVar("SEACALC_SEASONAL_OPEN_DAYS", "50")
