@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"sort"
@@ -25,6 +26,7 @@ var (
 	mysqlPassword      string
 	mysqlHost          string
 	mysqlSchema        string
+	apiKey             string
 )
 
 const (
@@ -34,6 +36,8 @@ const (
 	getTimeTrialSettings      = "CALL SURF_GetTimeTrialSettings( ? , INET_ATON(?), ? , ?);"
 	calculateSeasonMapTimes   = "SELECT surf_timetrial_times.account_id, MIN( time_record ) AS time_record, gamename, steamid64 FROM surf_timetrial_times INNER JOIN users ON surf_timetrial_times.account_id = users.account_id WHERE map_id = ? AND hidden = 0 AND season_excluded = 0 AND surf_timetrial_times.season_id = ? AND time_datetime >= ? AND time_datetime < ? GROUP BY surf_timetrial_times.account_id ORDER BY time_record LIMIT 10;"
 	insertCalculatedMapPoints = "INSERT INTO surf_timetrial_points (account_id, calc_id, points_num) VALUES"
+	updateCalcCompleted       = "UPDATE surf_timetrial_points_calc SET calc_completed_bool = 1 WHERE calc_id = ?;"
+	cacheKey                  = "surf-seasonal-points"
 )
 
 type TimeTrialSettings struct {
@@ -88,6 +92,12 @@ func main() {
 		mysqlSchema = tutils.GetDockerSecret("SEASONAL_CALC_MYSQL_SCHEMA")
 	} else {
 		mysqlSchema = tutils.GetEnvVar("SEACALC_DB_SCHEMA", "")
+	}
+
+	if tutils.GetDockerSecret("SEASONAL_CALC_API_KEY") != "" {
+		apiKey = tutils.GetDockerSecret("SEASONAL_CALC_API_KEY")
+	} else {
+		apiKey = tutils.GetEnvVar("SEACALC_API_KEY", "")
 	}
 
 	if len(os.Args) > 1 && os.Args[1] == "--runnow" {
@@ -223,6 +233,12 @@ func ExecuteSeasonalCalculation() {
 		return
 	}
 
+	// Delete any potential calc records that could exist (e.g. if we crashed and never completed)
+	_, err = db.Exec(cleanupPointsCalcQuery, pointCalcInfo.CalcID)
+	if err != nil {
+		log.Fatalf("Error cleaning up points calc: %v", err)
+	}
+
 	if len(playerSeasonPoints) > 0 {
 		insertValues := make([]interface{}, 0, len(playerSeasonPoints)*3)
 		valuePlaceholders := []string{}
@@ -232,9 +248,63 @@ func ExecuteSeasonalCalculation() {
 			insertValues = append(insertValues, accountID, pointCalcInfo.CalcID, points)
 		}
 
-		actualInsertQuery := insertCalculatedMapPoints + " " + strings.Join(valuePlaceholders, ",") + ";"
-		fmt.Println(actualInsertQuery)
+		webhookURL := tutils.GetEnvVar("SEACALC_DISCORD_WEBHOOK_URL", "")
 
+		actualInsertQuery := insertCalculatedMapPoints + " " + strings.Join(valuePlaceholders, ",") + ";"
+		_, err := db.Query(actualInsertQuery, insertValues...)
+		if err != nil {
+			log.Fatalf("Error inserting calculated points: %v", err)
+			if webhookURL != "" {
+				payload := strings.NewReader(fmt.Sprintf(`{"content": "Error inserting calculated points: %s"}`, err.Error()))
+				_, httpErr := http.Post(webhookURL, "application/json", payload)
+				if httpErr != nil {
+					log.Printf("Error sending webhook message: %v", httpErr)
+				}
+			}
+		}
+
+		_, err = db.Exec(updateCalcCompleted, pointCalcInfo.CalcID)
+		if err != nil {
+			log.Fatalf("Error updating calc completed: %v", err)
+		}
+
+		if webhookURL != "" {
+			payload := strings.NewReader(fmt.Sprintf(`{"content": "Seasonal calculation completed for *%s* with *%d* players"}`, ttInfo.SeasonName, len(playerSeasonPoints)))
+			_, httpErr := http.Post(webhookURL, "application/json", payload)
+			if httpErr != nil {
+				log.Printf("Error sending webhook message: %v", httpErr)
+			}
+		}
+
+		DeleteSurfSeasonalCache()
 	}
 
+}
+
+func DeleteSurfSeasonalCache() {
+	if apiKey == "" {
+		log.Fatalf("API Key not set, cannot delete cache key")
+	}
+
+	deleteCacheURL := fmt.Sprintf("https://bbservers.dev/v2/deletecachekey?keys=%s", cacheKey)
+
+	req, err := http.NewRequest("DELETE", deleteCacheURL, nil)
+	if err != nil {
+		log.Fatalf("Error creating HTTP request: %v", err)
+	}
+
+	fmt.Println(apiKey)
+
+	req.Header.Set("apiKey", apiKey)
+
+	client := &http.Client{}
+	resp, err := client.Do(req)
+	if err != nil {
+		log.Fatalf("Error sending HTTP request: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("DeleteCacheKey failed with code: %d", resp.StatusCode)
+	}
 }
