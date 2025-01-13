@@ -68,8 +68,6 @@ type SeasonPointsCalcInfo struct {
 }
 
 func main() {
-	// If we pass in the --runnow flag as a runtime arg, we will skip the cronjob check and run the calculation now.
-
 	if tutils.GetDockerSecret("SEASONAL_CALC_MYSQL_HOST") != "" {
 		mysqlHost = tutils.GetDockerSecret("SEASONAL_CALC_MYSQL_HOST")
 	} else {
