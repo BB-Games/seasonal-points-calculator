@@ -129,6 +129,7 @@ func main() {
 }
 
 func ExecuteSeasonalCalculation() {
+	fmt.Printf("Calculation attempted at: %s\n", time.Now().Format(time.RFC3339))
 	db := tutils.CreateMySQLDatabaseInstance(mysqlHost, mysqlUsername, mysqlPassword, mysqlSchema, "tcp", "tls=skip-verify&parseTime=true")
 
 	seasonalOpenDayEnvValue := tutils.GetEnvVar("SEACALC_SEASONAL_OPEN_DAYS", "50")
@@ -228,6 +229,7 @@ func ExecuteSeasonalCalculation() {
 	// Going to add this safety check here just in case, because if the calc exists, lets not go overriding.
 	if pointCalcInfo.CalcCompletedBool == 1 {
 		fmt.Println("Calc already completed, skipping")
+		fmt.Printf("Ended at: %s\n", time.Now().Format(time.RFC3339))
 		return
 	}
 
@@ -276,6 +278,7 @@ func ExecuteSeasonalCalculation() {
 		db.Close()
 
 		DeleteSurfSeasonalCache()
+		fmt.Printf("Finished at: %s\n", time.Now().Format(time.RFC3339))
 	}
 
 }
