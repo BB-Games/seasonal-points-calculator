@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	_ "time/tzdata"
+
 	"github.com/go-co-op/gocron/v2"
 	_ "github.com/go-sql-driver/mysql"
 
