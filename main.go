@@ -101,16 +101,20 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--runnow" {
 		ExecuteSeasonalCalculation()
 	} else {
-		print("Running in cron mode")
+		fmt.Println("Running in cron mode")
 
 		go func() {
 			envSchedule := tutils.GetEnvVar("SEACALC_CRON", "0 0 * * *")
 			cronScheduler, _ := gocron.NewScheduler()
 
-			_, _ = cronScheduler.NewJob(gocron.CronJob(
+			_, err := cronScheduler.NewJob(gocron.CronJob(
 				envSchedule, false), gocron.NewTask(
 				ExecuteSeasonalCalculation,
 			))
+
+			if err != nil {
+				log.Fatalf("Error setting up cron job: %v", err)
+			}
 
 			cronScheduler.Start()
 		}()
