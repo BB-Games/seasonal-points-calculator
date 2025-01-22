@@ -100,7 +100,7 @@ func main() {
 		apiKey = tutils.GetEnvVar("SEACALC_API_KEY", "")
 	}
 
-	if len(os.Args) > 1 && os.Args[1] == "--runnow" {
+	if len(os.Args) > 1 && os.Args[1] == "--runnow" || tutils.Tobool(tutils.GetEnvVar("SEACALC_RUN_NOW", "false")) {
 		ExecuteSeasonalCalculation()
 	} else {
 		fmt.Println("Running in cron mode")
