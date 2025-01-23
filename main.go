@@ -136,6 +136,10 @@ func main() {
 
 func ExecuteSeasonalCalculation() {
 	fmt.Printf("Calculation attempted at: %s\n", time.Now().Format(time.RFC3339))
+
+	// Reset the map
+	playerSeasonPoints = make(map[int]int)
+
 	db := tutils.CreateMySQLDatabaseInstance(mysqlHost, mysqlUsername, mysqlPassword, mysqlSchema, "tcp", "tls=skip-verify&parseTime=true")
 
 	seasonalOpenDayEnvValue := tutils.GetEnvVar("SEACALC_SEASONAL_OPEN_DAYS", "50")
