@@ -4,7 +4,7 @@ go 1.23.1
 
 require (
 	github.com/TeddiO/tUtils v1.1.0
-	github.com/go-co-op/gocron/v2 v2.14.2
+	github.com/go-co-op/gocron/v2 v2.15.0
 	github.com/go-sql-driver/mysql v1.8.1
 )
 
