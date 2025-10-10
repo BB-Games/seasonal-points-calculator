@@ -1,6 +1,6 @@
 module github.com/BB-Games/seasonal-points-calculator
 
-go 1.23.1
+go 1.25.2
 
 require (
 	github.com/TeddiO/tUtils v1.1.0
