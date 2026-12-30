@@ -1,11 +1,11 @@
 module github.com/BB-Games/seasonal-points-calculator
 
-go 1.25.2
+go 1.27.5
 
 require (
 	github.com/TeddiO/tUtils v1.1.0
 	github.com/go-co-op/gocron/v2 v2.23.2
-	github.com/go-sql-driver/mysql v1.10.2
+	github.com/go-sql-driver/mysql v1.11.0
 )
 
 require (
